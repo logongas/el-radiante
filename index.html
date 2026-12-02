@@ -147,6 +147,8 @@ junto con este programa. Si no, consulta https://www.gnu.org/licenses/.
   .seg button.on{background:var(--teal);color:#06241f;font-weight:600}
   .zoom{display:flex;align-items:center;gap:10px;font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--muted)}
   .zoom input[type=range]{accent-color:var(--teal);width:130px}
+  .zoom .train{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--soft);margin-right:8px}
+  .zoom .train input{accent-color:var(--teal);margin:0;cursor:pointer}
 
   /* formula wall */
   .wall{
@@ -286,6 +288,7 @@ junto con este programa. Si no, consulta https://www.gnu.org/licenses/.
           </div>
           <button id="fsBtn" class="fs-btn" aria-pressed="false">Pantalla completa</button>
           <div class="zoom">
+            <label class="train"><input id="train" type="checkbox"> Entrenar</label>
             <span>tamaño fuente</span>
             <input id="fsize" type="range" min="6" max="46" value="21" aria-label="Tamaño de la fuente de la fórmula">
             <span id="fsizeV" style="width:46px">21&nbsp;px</span>
@@ -339,15 +342,39 @@ const ACT = {
 };
 const ACT_ORDER = ["linear","sigmoid","tanh","relu","leakyrelu","elu","selu","swish","softmax"];
 
+/* ─────────────────── pesos y sesgos ─────────────────── */
+/* Con "Entrenar" activado, cada w y b se sustituye por un número aleatorio
+   en [-1, 1] con 2 decimales. Se guardan por nombre para que el mismo
+   parámetro tenga siempre el mismo valor en todas las vistas. */
+let train = false;
+let params = {};
+function rndParam(){
+  const v = Math.round((Math.random()*2-1)*100)/100;
+  return v===0 ? 0 : v; // evita -0
+}
+// devuelve {neg, tex}: el signo se separa para poder escribir "a - 0.35 x" en vez de "a + -0.35 x"
+function param(sym, key, sub){
+  if(!train) return {neg:false, tex:`${sym}${sub}`};
+  if(!(key in params)) params[key] = rndParam();
+  const v = params[key];
+  return {neg:v<0, tex:Math.abs(v).toFixed(2)};
+}
+const W = (l,j,k) => param("w", `w${l},${j},${k}`, `^{(${l})}_{${j},${k}}`);
+const B = (l,j)   => param("b", `b${l},${j}`,      `^{(${l})}_{${j}}`);
+// une términos {neg,tex} con sus signos
+function sumTerms(terms){
+  return terms.map((t,i)=> (t.neg ? "-" : (i ? "+" : "")) + t.tex).join("");
+}
+
 /* ─────────────────── generación recursiva ─────────────────── */
 // z de la neurona j de la capa l, a partir de las salidas previas (array {tex,isSum})
 function buildZ(prev, l, j){
   const terms = prev.map((p,idx)=>{
-    const k = idx+1;
-    const w = `w^{(${l})}_{${j},${k}}`;
-    return p.isSum ? `${w}\\!\\left(${p.tex}\\right)` : `${w}\\,${p.tex}`;
+    const w = W(l,j,idx+1);
+    return {neg:w.neg, tex: p.isSum ? `${w.tex}\\!\\left(${p.tex}\\right)` : `${w.tex}\\,${p.tex}`};
   });
-  return terms.join("+") + `+b^{(${l})}_{${j}}`;
+  terms.push(B(l,j));
+  return sumTerms(terms);
 }
 
 // Fórmula COMPLETA: expande hasta las entradas x_k
@@ -385,8 +412,12 @@ function buildPartial(){
     const sym = k => li===0 ? `x_{${k}}` : `y^{(${l-1})}_{${k}}`;
     for(let j=1;j<=layer.neurons;j++){
       const terms=[];
-      for(let k=1;k<=prevCount;k++) terms.push(`w^{(${l})}_{${j},${k}}\\,${sym(k)}`);
-      const z = terms.join("+") + `+b^{(${l})}_{${j}}`;
+      for(let k=1;k<=prevCount;k++){
+        const w = W(l,j,k);
+        terms.push({neg:w.neg, tex:`${w.tex}\\,${sym(k)}`});
+      }
+      terms.push(B(l,j));
+      const z = sumTerms(terms);
       let rhs;
       if(layer.activation==="softmax") rhs=`\\operatorname{softmax}\\!\\left(${z}\\right)`;
       else rhs = ACT[layer.activation].wrap(z);
@@ -615,6 +646,14 @@ vPart.onclick=()=>{view="partial"; vPart.classList.add("on"); vFull.classList.re
 
 /* tamaño de fuente */
 document.getElementById("fsize").oninput=applyFont;
+
+/* entrenar: sustituye w y b por valores aleatorios (nuevos cada vez que se activa) */
+document.getElementById("train").onchange=e=>{
+  train=e.target.checked;
+  if(train) params={};
+  renderFormula();
+  renderMeter();
+};
 
 /* pantalla completa */
 const fsBtn=document.getElementById("fsBtn");
